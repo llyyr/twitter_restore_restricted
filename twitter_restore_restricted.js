@@ -3,7 +3,7 @@
 // @namespace    https://github.com/llyyr/twitter_restore_restricted
 // @downloadURL  https://github.com/llyyr/twitter_restore_restricted/raw/master/twitter_restore_restricted.js
 // @updateURL    https://github.com/llyyr/twitter_restore_restricted/raw/master/twitter_restore_restricted.js
-// @version      0.1.1
+// @version      0.1.2
 // @author       llyyr
 // @description  Restore tweets that are restricted due to local regulations using alternate services.
 // @include      https://x.com/*
@@ -18,6 +18,9 @@
 // ==/UserScript==
 
 /*
+0.1.2
+    Handle failures on providers better
+
 0.1.1
     Update for new Twitter layout.
 
@@ -171,23 +174,30 @@
 
     async function tryProviders(id) {
         const available = providers.filter(p => !(p.until > Date.now()));
+        const failures = [];
 
-        // Two providers: each gets an equal chance to go first.
         if (Math.random() < 0.5) available.reverse();
 
         for (const provider of available) {
             try {
                 const tweet = await request(provider.url(id));
 
-                if (!tweet.text && !tweet.media.length) throw Error('Empty tweet');
+                if (!tweet.text && !tweet.media.length)
+                    throw Error('Empty tweet');
+
                 return tweet;
             } catch (error) {
-                console.debug(`[Restricted tweets] ${provider.name}:`, error.message);
+                failures.push(`${provider.name}: ${error.message}`);
+                console.debug(
+                    `[Restricted tweets] ${provider.name}:`,
+                    error.message
+                );
 
                 if (
                     [401, 403, 429].includes(error.status) ||
                     error.status >= 500 ||
-                    (!error.status && /Network|timed out|JSON|Unexpected/i.test(error.message))
+                    (!error.status &&
+                        /Network|timed out|JSON|Unexpected/i.test(error.message))
                 ) {
                     provider.until = Date.now() + Math.max(
                         error.status === 403 ? 300000 : 60000,
@@ -197,7 +207,10 @@
             }
         }
 
-        throw Error('No provider could retrieve this tweet');
+        throw Error(
+            failures.join('; ') ||
+            'Alternate services are temporarily paused'
+        );
     }
 
     function pump() {
@@ -777,7 +790,8 @@
         if (
             previous?.id === id &&
             previous.notice === notice &&
-            previous.panel.isConnected
+            previous.panel.isConnected &&
+            (!previous.retryAt || Date.now() < previous.retryAt)
         ) return;
 
         if (previous) clear(row, previous);
@@ -819,8 +833,12 @@
             }
 
             state.covered = [];
+            state.retryAt = Math.max(
+                Date.now() + 60000,
+                Math.min(...providers.map(p => p.until || 0))
+            );
             panel.replaceChildren(document.createTextNode(
-                'Both alternate services failed to retrieve this tweet.'
+                `Could not restore this tweet: ${error.message}. Retrying automatically.`
             ));
 
             for (const [name, host] of [
