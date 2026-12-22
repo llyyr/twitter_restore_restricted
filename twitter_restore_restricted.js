@@ -3,7 +3,7 @@
 // @namespace    https://github.com/llyyr/twitter_restore_restricted
 // @downloadURL  https://github.com/llyyr/twitter_restore_restricted/raw/master/twitter_restore_restricted.js
 // @updateURL    https://github.com/llyyr/twitter_restore_restricted/raw/master/twitter_restore_restricted.js
-// @version      0.1.2
+// @version      0.1.3
 // @author       llyyr
 // @description  Restore tweets that are restricted due to local regulations using alternate services.
 // @include      https://x.com/*
@@ -18,6 +18,9 @@
 // ==/UserScript==
 
 /*
+0.1.3
+    Use the retweeted tweet's id, instead of the retweeter
+
 0.1.2
     Handle failures on providers better
 
@@ -111,12 +114,22 @@
     }
 
     function normalize(data) {
-        const t = data?.tweet || data;
-        if (typeof t?.text !== 'string') throw Error('Tweet unavailable');
+        const outer = data?.tweet || data;
+        const t = outer?.retweet && typeof outer.retweet === 'object'
+            ? outer.retweet : outer;
+
+        if (typeof t?.text !== 'string')
+            throw Error('Tweet unavailable');
 
         const a = t.author || {};
+        const repostedBy = outer.reposted_by || (t !== outer ? {
+            name: outer.author?.name || outer.user_name,
+            screen_name: outer.author?.screen_name || outer.user_screen_name
+        } : null);
 
         return {
+            id: numeric(t.id || t.tweetID),
+            repostedBy,
             text: t.text,
             author: a.screen_name || t.user_screen_name,
             name: a.name || t.user_name,
@@ -133,7 +146,8 @@
                 ? t.media_extended
                 : (t.mediaURLs || []).map(url => ({
                     url,
-                    type: /\.(mp4|webm)(?:[?#]|$)/i.test(url) ? 'video' : 'image'
+                    type: /\.(mp4|webm)(?:[?#]|$)/i.test(url)
+                        ? 'video' : 'image'
                 })))
         };
     }
@@ -517,6 +531,7 @@
     }
 
     function render(row, panel, tweet, id) {
+        id = tweet.id || id;
         const state = states.get(row);
         const handle = tweet.author || 'i';
         const profile = `https://x.com/${encodeURIComponent(handle)}`;
@@ -724,10 +739,34 @@
         panel.removeAttribute('style');
         panel.className = CARD;
         panel.tabIndex = 0;
+        const repost = tweet.repostedBy;
+        const repostLabel = repost?.screen_name ? el(
+            'div',
+            'flex items-center gap-2',
+            [
+                el(
+                    'span',
+                    'text-secondary flex w-10 shrink-0 justify-end',
+                    icon('icon-repost-fill')
+                ),
+                el(
+                    'div',
+                    'max-w-full text-subtext2 font-semibold text-secondary',
+                    link(
+                        `${repost.name || repost.screen_name} reposted`,
+                        `https://x.com/${encodeURIComponent(repost.screen_name)}`
+                    )
+                )
+            ]
+        ) : null;
+
         panel.replaceChildren(el(
             'div',
             'flex flex-col gap-1',
-            el('div', 'flex gap-2', [avatarColumn, content])
+            [
+                repostLabel,
+                el('div', 'flex gap-2', [avatarColumn, content])
+            ]
         ));
 
         panel.onclick = e => {
